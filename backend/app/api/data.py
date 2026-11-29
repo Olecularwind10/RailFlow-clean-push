@@ -1,39 +1,32 @@
 """
-Data generation endpoint — triggers synthetic data creation, persists to PostgreSQL/SQLite DB,
-and returns the full dataset.
+Data generation endpoint — triggers synthetic data creation and returns the full dataset.
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter
 from datetime import date
 from threading import Lock
 
 from app.generators.seed_generator import SeedGenerator
-from app.auth.jwt_handler import get_current_user
-from app.auth.models import User, UserRole
-from app.db.database import SessionLocal
-from app.db.sync import save_generated_data_to_db, load_dataset_from_db
 
 router = APIRouter()
 
-# In-memory cached data store synced with Database
+# In-memory data store (will be replaced by PostgreSQL in later phases)
 _data_store: dict = {}
 _coa_cache_lock = Lock()
 _loaded_coa_corridors: set[str] = set()
 
 
-@router.post("/generate", summary="Generate synthetic pilot dataset and persist to DB")
-def generate_data(current_user: User = Depends(get_current_user)):
+@router.post("/generate", summary="Generate synthetic pilot dataset")
+def generate_data():
     """
-    Regenerates the full dataset. ADMIN only — this wipes and replaces all tasks.
+    Generate the full synthetic dataset for pilot corridors.
+
+    Creates TMS, SMMS, TDMS tasks, assets, crews, equipment,
+    and goods forecasts. Results are stored in memory and returned.
     """
-    if current_user.role != UserRole.ADMIN:
-        raise HTTPException(
-            status_code=403,
-            detail="Only ADMIN (DRM) can regenerate the dataset."
-        )
     global _data_store
     gen = SeedGenerator(seed=42)
-    new_data = gen.generate_all()
+    _data_store = gen.generate_all()
     _loaded_coa_corridors.clear()
 
     # Generate timetable and train movements
@@ -42,42 +35,24 @@ def generate_data(current_user: User = Depends(get_current_user)):
 
     loader = COALoader()
     trains, movements = generate_timetable_and_movements(base_date=gen.base_date, days=7)
-    new_data["trains"] = trains
-    new_data["movements"] = movements
-    new_data["dataset_metadata"] = loader.get_metadata()
+    _data_store["trains"] = trains
+    _data_store["movements"] = movements
+    _data_store["dataset_metadata"] = loader.get_metadata()
 
     # ML Phase 14: auto-enrich all tasks with failure_risk predictions
     try:
         from app.ml.failure_risk_model import predict_failure_risks_batch
-        risk_map = predict_failure_risks_batch(new_data["tasks"], new_data["assets"])
-        new_data["tasks"] = [
+        risk_map = predict_failure_risks_batch(_data_store["tasks"], _data_store["assets"])
+        _data_store["tasks"] = [
             t.model_copy(update={"failure_risk": risk_map.get(t.task_id, t.failure_risk)})
-            for t in new_data["tasks"]
+            for t in _data_store["tasks"]
         ]
     except Exception as e:
         print(f"[ML] failure_risk enrichment skipped: {e}")
 
-    # Persist generated entities to PostgreSQL / SQLite database
-    db = SessionLocal()
-    try:
-        save_generated_data_to_db(db, new_data, preserve_locked=True)
-
-        # Sync all 371 corridors from CSV into DB (not just the 17 pilot ones)
-        from app.db.sync import sync_corridors_from_csv
-        sync_corridors_from_csv(db)
-
-        # Load asset maintenance history from CSV into DB (idempotent upsert)
-        from app.db.history_loader import load_maintenance_history
-        load_maintenance_history(db)
-
-        # Reload state from DB (preserving locked blocks and audit logs across resets)
-        _data_store = load_dataset_from_db(db)
-    finally:
-        db.close()
-
-    # Return serialized response
+    # Serialize Pydantic models
     return {
-        "status": "generated_and_persisted",
+        "status": "generated",
         "summary": {
             "corridors": len(_data_store["corridors"]),
             "assets": len(_data_store["assets"]),
@@ -87,9 +62,6 @@ def generate_data(current_user: User = Depends(get_current_user)):
             "goods_forecasts": len(_data_store["goods_forecasts"]),
             "trains": len(_data_store["trains"]),
             "movements": len(_data_store["movements"]),
-            "planned_blocks": len(_data_store.get("planned_blocks", {})),
-            "audits": len(_data_store.get("block_approval_audits", [])),
-            "validation_issues": len(_data_store.get("validation_issues", [])),
         },
         "dataset_metadata": _data_store["dataset_metadata"],
         "corridors": _data_store["corridors"],
@@ -103,54 +75,41 @@ def generate_data(current_user: User = Depends(get_current_user)):
     }
 
 
-@router.get("/store", summary="Get current dataset summary")
+@router.get("/store", summary="Get current in-memory dataset")
 def get_store():
-    """Return a summary of currently loaded data from DB/memory."""
-    store = get_data_store()
+    """Return a summary of currently loaded data."""
+    if not _data_store:
+        return {"status": "empty", "message": "Call POST /api/data/generate first"}
     return {
         "status": "loaded",
         "summary": {
-            "corridors": len(store.get("corridors", [])),
-            "assets": len(store.get("assets", [])),
-            "tasks": len(store.get("tasks", [])),
-            "crews": len(store.get("crews", [])),
-            "equipment": len(store.get("equipment", [])),
-            "goods_forecasts": len(store.get("goods_forecasts", [])),
-            "trains": len(store.get("trains", [])),
-            "movements": len(store.get("movements", [])),
-            "planned_blocks": len(store.get("planned_blocks", {})),
-            "audits": len(store.get("block_approval_audits", [])),
-            "validation_issues": len(store.get("validation_issues", [])),
+            "corridors": len(_data_store.get("corridors", [])),
+            "assets": len(_data_store.get("assets", [])),
+            "tasks": len(_data_store.get("tasks", [])),
+            "crews": len(_data_store.get("crews", [])),
+            "equipment": len(_data_store.get("equipment", [])),
+            "goods_forecasts": len(_data_store.get("goods_forecasts", [])),
+            "trains": len(_data_store.get("trains", [])),
+            "movements": len(_data_store.get("movements", [])),
         },
-        "dataset_metadata": store.get("dataset_metadata", {}),
+        "dataset_metadata": _data_store.get("dataset_metadata", {}),
     }
 
 
-@router.get("/validation", summary="List quarantined invalid source records")
-def get_validation_issues(current_user: User = Depends(get_current_user)):
-    """Expose retained validation failures; invalid source data is never silently omitted."""
-    issues = get_data_store().get("validation_issues", [])
-    return {"count": len(issues), "issues": issues}
-
-
 def get_data_store() -> dict:
-    """Accessor for other modules to read the data store. Syncs with DB if empty."""
+    """Accessor for other modules to read the in-memory store. Auto-generates if empty."""
     global _data_store
     if not _data_store:
-        db = SessionLocal()
-        try:
-            loaded = load_dataset_from_db(db)
-            if loaded.get("tasks"):
-                _data_store = loaded
-            else:
-                generate_data()
-        finally:
-            db.close()
+        generate_data()
     return _data_store
 
 
 def ensure_coa_traffic_for_corridor(corridor_id: str) -> list:
-    """Load local timetable-pattern traffic when a CSV corridor is selected."""
+    """Load local timetable-pattern traffic when a CSV corridor is selected.
+
+    This lazy cache prevents the 208k-row COA source from delaying startup,
+    but makes its train occupancy available to the traffic and window APIs.
+    """
     store = get_data_store()
     with _coa_cache_lock:
         existing = [m for m in store.get("movements", []) if m.corridor_id == corridor_id]
@@ -175,16 +134,7 @@ def ensure_coa_traffic_for_corridor(corridor_id: str) -> list:
             train for train in trains if train.train_id not in known_train_ids
         )
         store.setdefault("movements", []).extend(movements)
-
-        # Persist new movements to DB
-        db = SessionLocal()
-        try:
-            save_generated_data_to_db(db, {"trains": trains, "movements": movements})
-        finally:
-            db.close()
-
         return movements
-
 
 def clear_coa_cache_for_corridor(corridor_id: str) -> None:
     """Evict a corridor from the COA cache so it reloads on next access."""
@@ -192,10 +142,14 @@ def clear_coa_cache_for_corridor(corridor_id: str) -> None:
         _loaded_coa_corridors.discard(corridor_id)
         store = _data_store
         if store:
+            # Remove existing movements for this corridor so fresh data is loaded
             store["movements"] = [
                 m for m in store.get("movements", [])
                 if m.corridor_id != corridor_id
             ]
+            # Remove trains that were only loaded for this corridor
+            # (keep trains that have movements on other corridors)
+            corridors_still_active = {m.corridor_id for m in store.get("movements", [])}
             store["trains"] = [
                 t for t in store.get("trains", [])
                 if any(

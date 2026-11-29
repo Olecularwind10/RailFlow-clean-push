@@ -3,9 +3,8 @@ COA Train Traffic Data Loader for RailFlow.
 
 Priority order:
   1. RailRadar API  — live real timetable via GET /v1/trains/between/{from}/{to}
-  2. Primary local CSV — data/raw/timetable_patterns_combined.csv
-  3. Legacy CSV fallback — data/raw/train_schedule_india.csv (station-level snapshot)
-  4. Synthetic      — generated in timetable_generator.py
+  2. CSV fallback   — data/raw/train_schedule_india.csv (static snapshot)
+  3. Synthetic      — generated in timetable_generator.py
 
 The RailRadar path fetches every real train running between each pilot corridor's
 endpoint station pair and builds accurate TrainMovement records covering the full
@@ -119,8 +118,7 @@ class COALoader:
     """
     Loads real Indian Railways COA train traffic data.
 
-    Tries RailRadar API first, then uses the primary local timetable-pattern
-    dataset. The station-level CSV is retained only as a legacy fallback.
+    Tries RailRadar API first; falls back to the static CSV snapshot.
     """
 
     _cache_df = None       # CSV dataframe cache
@@ -143,11 +141,9 @@ class COALoader:
 
     def get_metadata(self) -> Dict:
         return {
-            "primary_local_dataset_path": str(self.patterns_path),
-            "primary_local_dataset_exists": self.patterns_path.exists(),
             "dataset_path": str(self.dataset_path),
             "csv_exists": self.dataset_path.exists(),
-            "exists": self.patterns_path.exists(),  # backwards-compatible alias
+            "exists": self.dataset_path.exists(),  # backwards-compatible alias
             "timetable_patterns_path": str(self.patterns_path),
             "timetable_patterns_exists": self.patterns_path.exists(),
             "railradar_configured": bool(os.environ.get("RAILRADAR_API_KEY")),

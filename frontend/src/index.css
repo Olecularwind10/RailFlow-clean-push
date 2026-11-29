@@ -7,7 +7,8 @@
 /* ── Custom fonts via Google Fonts (loaded in index.html) ── */
 @layer base {
   :root {
-    --font-sans: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+    --font-heading: 'Work Sans', 'Inter', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
   }
 
@@ -21,15 +22,8 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #05080f;
-    background-image:
-      radial-gradient(ellipse at 8% 8%,  rgba(14, 116, 144, 0.18) 0px, transparent 55%),
-      radial-gradient(ellipse at 92% 12%, rgba(109, 40, 217, 0.12) 0px, transparent 50%),
-      radial-gradient(ellipse at 50% 95%, rgba(6, 182, 212, 0.10) 0px, transparent 55%),
-      radial-gradient(ellipse at 88% 80%, rgba(245, 158, 11, 0.06) 0px, transparent 45%),
-      radial-gradient(ellipse at 20% 60%, rgba(59, 130, 246, 0.08) 0px, transparent 45%);
-    background-attachment: fixed;
-    color: #e2e8f0;
+    background: #f5f7fb;
+    color: #172033;
     min-height: 100vh;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -42,16 +36,87 @@
   }
 }
 
+/* ── RailFlow visual system ───────────────────────────────────── */
+
+:root {
+  --rf-ink: #172033;
+  --rf-panel: rgba(255, 255, 255, 0.9);
+  --rf-panel-solid: #ffffff;
+  --rf-line: #e3e8f1;
+  --rf-muted: #60708a;
+  --rf-cyan: #087e8b;
+  --rf-blue: #4568d9;
+  --rf-shadow: 0 12px 32px rgba(25, 45, 75, 0.08);
+}
+
+.railflow-shell {
+  isolation: isolate;
+  position: relative;
+  background:
+    radial-gradient(760px 380px at -10% -15%, rgba(18, 161, 167, 0.12), transparent 64%),
+    radial-gradient(760px 480px at 108% 4%, rgba(89, 112, 226, 0.1), transparent 64%),
+    #f5f7fb;
+}
+
+.railflow-shell::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  background-image:
+    linear-gradient(rgba(79, 105, 143, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(79, 105, 143, 0.05) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: linear-gradient(to bottom, black, transparent 76%);
+}
+
+.railflow-shell::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  display: none;
+}
+
+.railflow-shell header {
+  background: #0b3c5d !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  box-shadow: 0 1px 8px rgba(0, 0, 0, 0.12);
+}
+
+.railflow-shell main {
+  position: relative;
+}
+
+button, input, select, textarea {
+  font: inherit;
+}
+
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible {
+  outline: 2px solid var(--rf-cyan);
+  outline-offset: 3px;
+}
+
+input, select, textarea {
+  color-scheme: dark;
+}
+
+input::placeholder, textarea::placeholder {
+  color: #62748a;
+}
+
 /* ── Glass panel ─────────────────────────────────────────────── */
 
 .glass-panel {
-  background: rgba(10, 15, 28, 0.72);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  box-shadow:
-    0 4px 24px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  background: #ffffff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid var(--rf-line);
+  box-shadow: none;
+  border-radius: 4px !important;
 }
 
 .glass-panel-hover {
@@ -59,20 +124,105 @@
 }
 
 .glass-panel-hover:hover {
-  border-color: rgba(6, 182, 212, 0.22);
-  box-shadow:
-    0 12px 40px -8px rgba(0, 0, 0, 0.6),
-    0 0 0 1px rgba(6, 182, 212, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  transform: translateY(-2px);
+  border-color: #0b3c5d;
+  box-shadow: 0 1px 3px rgba(11, 60, 93, 0.12);
+  transform: none;
 }
+
+/* Stitch reference translation: dense light operational surfaces, not a dark dashboard. */
+.railflow-shell h1,
+.railflow-shell h2,
+.railflow-shell h3 {
+  font-family: var(--font-heading);
+}
+
+.railflow-shell > header .bg-slate-950,
+.railflow-shell > header [class*="bg-slate-900"],
+.railflow-shell > header [class*="bg-slate-950"] {
+  background-color: #00263f !important;
+}
+
+.railflow-shell > header .text-white { color: #ffffff !important; }
+.railflow-shell > header .text-slate-500,
+.railflow-shell > header .text-slate-400 { color: #a3cbf2 !important; }
+.railflow-shell > header .text-slate-600 { color: #7fa7cd !important; }
+.railflow-shell > header .border-slate-800,
+.railflow-shell > header [class*="border-slate-800"] { border-color: rgba(255,255,255,.15) !important; }
+
+.railflow-shell .text-white { color: #1f2937 !important; }
+.railflow-shell .text-slate-100,
+.railflow-shell .text-slate-200 { color: #273548 !important; }
+.railflow-shell .text-slate-300 { color: #425166 !important; }
+.railflow-shell .text-slate-400 { color: #4b5563 !important; }
+.railflow-shell .text-slate-500 { color: #6b7280 !important; }
+.railflow-shell .text-slate-600 { color: #72777e !important; }
+
+.railflow-shell [class*="bg-slate-950"],
+.railflow-shell [class*="bg-slate-900"] { background-color: #ffffff !important; }
+.railflow-shell [class*="bg-slate-800"] { background-color: #f2f4f6 !important; }
+.railflow-shell [class*="bg-slate-700"] { background-color: #e6e8ea !important; }
+.railflow-shell [class*="bg-slate-100"] { background-color: #f2f4f6 !important; }
+.railflow-shell [class*="border-slate-800"],
+.railflow-shell [class*="border-slate-700"],
+.railflow-shell [class*="border-slate-600"] { border-color: #d1d5db !important; }
+
+.railflow-shell .bg-gradient-to-r.from-cyan-500,
+.railflow-shell .bg-gradient-to-br.from-cyan-500,
+.railflow-shell .bg-gradient-to-tr.from-blue-600 { background: #0b3c5d !important; }
+.railflow-shell .bg-gradient-to-r.from-cyan-500 *,
+.railflow-shell .bg-gradient-to-br.from-cyan-500 *,
+.railflow-shell .bg-gradient-to-tr.from-blue-600 * { color: #ffffff !important; }
+
+.railflow-shell .text-cyan-400 { color: #0369a1 !important; }
+.railflow-shell .text-purple-400 { color: #6d28d9 !important; }
+.railflow-shell .text-amber-400,
+.railflow-shell .text-orange-400 { color: #b45309 !important; }
+.railflow-shell .text-emerald-400 { color: #15803d !important; }
+.railflow-shell .text-rose-400 { color: #b91c1c !important; }
+
+.railflow-shell [class*="bg-cyan-500/"],
+.railflow-shell [class*="bg-blue-500/"] { background-color: #eff6ff !important; }
+.railflow-shell [class*="bg-emerald-500/"] { background-color: #f0fdf4 !important; }
+.railflow-shell [class*="bg-rose-500/"] { background-color: #fef2f2 !important; }
+.railflow-shell [class*="bg-amber-500/"],
+.railflow-shell [class*="bg-orange-500/"] { background-color: #fffbeb !important; }
+
+.railflow-shell [class*="rounded-2xl"],
+.railflow-shell [class*="rounded-xl"],
+.railflow-shell [class*="rounded-lg"] { border-radius: 4px !important; }
+
+.railflow-shell button:not([class*="rounded-full"]),
+.railflow-shell input,
+.railflow-shell select,
+.railflow-shell textarea { border-radius: 4px !important; }
+
+.railflow-shell input,
+.railflow-shell select,
+.railflow-shell textarea {
+  background: #ffffff !important;
+  color: #1f2937 !important;
+  border-color: #d1d5db !important;
+  min-height: 36px;
+}
+
+.railflow-shell .data-table thead th {
+  background: #0b3c5d;
+  color: #ffffff;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  font-size: 0.6875rem;
+}
+
+.railflow-shell .data-table tbody tr:nth-child(even) { background: #f8fafc; }
+.railflow-shell .data-table tbody tr:hover { background: #eff6ff; }
+.railflow-shell .data-table tbody td { padding-top: 9px; padding-bottom: 9px; }
 
 /* ── Scrollbars ──────────────────────────────────────────────── */
 
 ::-webkit-scrollbar        { width: 5px; height: 5px; }
-::-webkit-scrollbar-track  { background: rgba(10, 15, 28, 0.6); }
-::-webkit-scrollbar-thumb  { background: rgba(51, 65, 85, 0.9); border-radius: 9999px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 1); }
+::-webkit-scrollbar-track  { background: #edf1f7; }
+::-webkit-scrollbar-thumb  { background: #b9c6d7; border-radius: 9999px; }
+::-webkit-scrollbar-thumb:hover { background: #91a4bb; }
 
 .scrollbar-none::-webkit-scrollbar { display: none; }
 .scrollbar-none { -ms-overflow-style: none; scrollbar-width: none; }
@@ -151,15 +301,15 @@
 .data-table { width: 100%; border-collapse: separate; border-spacing: 0; }
 
 .data-table thead th {
-  background: rgba(10, 15, 28, 0.9);
-  color: #64748b;
+  background: rgba(9, 23, 40, 0.96);
+  color: #8ba0b8;
   font-size: 0.7rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.07em;
   padding: 11px 14px;
   text-align: left;
-  border-bottom: 1px solid rgba(30, 41, 59, 0.9);
+  border-bottom: 1px solid var(--rf-line);
   position: sticky;
   top: 0;
   z-index: 10;
@@ -167,11 +317,11 @@
 }
 
 .data-table tbody tr { transition: background 0.12s ease; }
-.data-table tbody tr:hover { background: rgba(255,255,255,0.025); }
+.data-table tbody tr:hover { background: linear-gradient(90deg, rgba(53, 213, 243, 0.055), rgba(79, 124, 255, 0.025)); }
 
 .data-table tbody td {
   padding: 11px 14px;
-  border-bottom: 1px solid rgba(30, 41, 59, 0.5);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
   font-size: 0.8125rem;
 }
 
@@ -296,3 +446,74 @@
   animation: skeleton-shimmer 1.5s infinite;
   border-radius: 6px;
 }
+
+/* ── Stitch operational theme: final overrides (kept last intentionally) ── */
+:root {
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-heading: 'Work Sans', 'Inter', system-ui, sans-serif;
+}
+
+body { background: #f7f9fb !important; color: #1f2937 !important; }
+
+.railflow-shell {
+  background: #f7f9fb !important;
+  color: #1f2937;
+}
+.railflow-shell::before,
+.railflow-shell::after { display: none !important; }
+.railflow-shell h1, .railflow-shell h2, .railflow-shell h3 { font-family: var(--font-heading); }
+
+/* The masthead remains the sole deep surface, as in the Stitch dispatch deck. */
+.railflow-shell > header { background: #0b3c5d !important; border-color: rgba(255,255,255,.16) !important; box-shadow: 0 1px 8px rgba(0,0,0,.12) !important; }
+.railflow-shell > header [class*="bg-slate"] { background-color: #00263f !important; }
+.railflow-shell > header .text-white { color: #fff !important; }
+.railflow-shell > header .text-slate-400, .railflow-shell > header .text-slate-500 { color: #a3cbf2 !important; }
+.railflow-shell > header .text-slate-600 { color: #7fa7cd !important; }
+.railflow-shell > header [class*="border-slate"] { border-color: rgba(255,255,255,.16) !important; }
+
+/* Convert legacy dark Tailwind utilities into the reference's light card system. */
+.railflow-shell .text-white { color: #1f2937 !important; }
+.railflow-shell .text-slate-100, .railflow-shell .text-slate-200 { color: #273548 !important; }
+.railflow-shell .text-slate-300 { color: #425166 !important; }
+.railflow-shell .text-slate-400 { color: #4b5563 !important; }
+.railflow-shell .text-slate-500 { color: #6b7280 !important; }
+.railflow-shell .text-slate-600 { color: #72777e !important; }
+.railflow-shell [class*="bg-slate-950"], .railflow-shell [class*="bg-slate-900"] { background-color: #fff !important; }
+.railflow-shell [class*="bg-slate-800"] { background-color: #f2f4f6 !important; }
+.railflow-shell [class*="bg-slate-700"] { background-color: #e6e8ea !important; }
+.railflow-shell [class*="border-slate-800"], .railflow-shell [class*="border-slate-700"], .railflow-shell [class*="border-slate-600"] { border-color: #d1d5db !important; }
+
+.glass-panel, .stat-card {
+  background: #fff !important;
+  border: 1px solid #d1d5db !important;
+  border-radius: 4px !important;
+  box-shadow: none !important;
+}
+.glass-panel-hover:hover, .stat-card:hover { border-color: #0b3c5d !important; box-shadow: 0 1px 3px rgba(11,60,93,.12) !important; transform: none !important; }
+.railflow-shell [class*="rounded-2xl"], .railflow-shell [class*="rounded-xl"], .railflow-shell [class*="rounded-lg"] { border-radius: 4px !important; }
+
+.railflow-shell .text-cyan-400 { color: #0369a1 !important; }
+.railflow-shell .text-purple-400 { color: #6d28d9 !important; }
+.railflow-shell .text-amber-400, .railflow-shell .text-orange-400 { color: #b45309 !important; }
+.railflow-shell .text-emerald-400 { color: #15803d !important; }
+.railflow-shell .text-rose-400 { color: #b91c1c !important; }
+.railflow-shell [class*="bg-cyan-500/"], .railflow-shell [class*="bg-blue-500/"] { background-color: #eff6ff !important; }
+.railflow-shell [class*="bg-emerald-500/"] { background-color: #f0fdf4 !important; }
+.railflow-shell [class*="bg-rose-500/"] { background-color: #fef2f2 !important; }
+.railflow-shell [class*="bg-amber-500/"], .railflow-shell [class*="bg-orange-500/"] { background-color: #fffbeb !important; }
+
+.railflow-shell .bg-gradient-to-r.from-cyan-500,
+.railflow-shell .bg-gradient-to-br.from-cyan-500,
+.railflow-shell .bg-gradient-to-tr.from-blue-600 { background: #0b3c5d !important; }
+.railflow-shell .bg-gradient-to-r.from-cyan-500 *,
+.railflow-shell .bg-gradient-to-br.from-cyan-500 *,
+.railflow-shell .bg-gradient-to-tr.from-blue-600 * { color: #fff !important; }
+
+.railflow-shell input, .railflow-shell select, .railflow-shell textarea {
+  background: #fff !important; color: #1f2937 !important; border-color: #d1d5db !important;
+  border-radius: 4px !important; min-height: 36px;
+}
+.railflow-shell .data-table thead th { background: #0b3c5d !important; color: #fff !important; padding-top: 8px; padding-bottom: 8px; font-size: .6875rem; }
+.railflow-shell .data-table tbody tr:nth-child(even) { background: #f8fafc !important; }
+.railflow-shell .data-table tbody tr:hover { background: #eff6ff !important; }
+.railflow-shell .data-table tbody td { padding-top: 9px; padding-bottom: 9px; border-bottom-color: #e5e7eb; }

@@ -40,7 +40,6 @@ class PredictionResult(BaseModel):
 
 
 class BatchEnrichResult(BaseModel):
-    model_config = {"protected_namespaces": ()}
     enriched_count: int
     model_status: str
     sample_predictions: List[PredictionResult]

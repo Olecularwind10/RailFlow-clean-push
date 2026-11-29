@@ -152,7 +152,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden">
+    <div className="railflow-shell min-h-screen flex items-center justify-center p-4 relative overflow-hidden">
       {/* Animated background grid */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div

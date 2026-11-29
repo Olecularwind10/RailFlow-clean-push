@@ -159,9 +159,6 @@ def check_equipment_availability(
             if eq.status != "ACTIVE":
                 missing.append(f"{req_id} (not active)")
                 continue
-            if eq.compatible_task_types and task.defect_type not in eq.compatible_task_types:
-                missing.append(f"{req_id} (incompatible with {task.defect_type})")
-                continue
 
             # Check availability window
             for ea in equip_availability:

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { getCandidateWindows, getCorridors, getTrainMovements, recomputeAvailability, listPlannedBlocks } from '../api/client';
-import type { CorridorSegment, PlannedBlock } from '../types';
+import { getCandidateWindows, getCorridors, getTrainMovements, recomputeAvailability } from '../api/client';
+import type { CorridorSegment } from '../types';
 import {
   Clock,
   CheckCircle2,
@@ -270,7 +270,6 @@ export default function CandidateWindowsView() {
   const [timeFilter, setTimeFilter] = useState('ALL');
 
   const [windows, setWindows] = useState<WindowItem[]>([]);
-  const [plannedBlocks, setPlannedBlocks] = useState<PlannedBlock[]>([]);
   const [movements, setMovements] = useState<EnrichedTrainMovement[]>([]);
   const [goodsForecasts, setGoodsForecasts] = useState<GoodsForecastItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -327,24 +326,17 @@ export default function CandidateWindowsView() {
     setLoadingWindows(true);
 
     const debounceTimer = setTimeout(() => {
-      Promise.all([
-        getCandidateWindows({
-          corridor_id: selectedCorridor,
-          target_date: selectedDate,
-          min_duration: minDuration,
-        }),
-        listPlannedBlocks({ status: 'APPROVED', corridor_id: selectedCorridor })
-      ])
-        .then(([winRes, blocksRes]) => {
+      getCandidateWindows({
+        corridor_id: selectedCorridor,
+        target_date: selectedDate,
+        min_duration: minDuration,
+      })
+        .then((winRes) => {
           setWindows(winRes.windows || []);
           setTotalCount(winRes.count || 0);
           setGoodsForecasts(winRes.goods_forecasts || []);
-          
-          if (blocksRes && blocksRes.blocks) {
-            setPlannedBlocks(blocksRes.blocks.filter((b: PlannedBlock) => b.date === selectedDate));
-          }
         })
-        .catch((err) => console.error('Failed to fetch candidate windows/blocks:', err))
+        .catch((err) => console.error('Failed to fetch candidate windows:', err))
         .finally(() => setLoadingWindows(false));
     }, 250); // 250ms smooth debounce
 
@@ -365,11 +357,6 @@ export default function CandidateWindowsView() {
       setWindows(res.windows || []);
       setTotalCount(res.count || 0);
       setGoodsForecasts(res.goods_forecasts || []);
-      
-      const blocksRes = await listPlannedBlocks({ status: 'APPROVED', corridor_id: selectedCorridor });
-      if (blocksRes && blocksRes.blocks) {
-        setPlannedBlocks(blocksRes.blocks.filter((b: PlannedBlock) => b.date === selectedDate));
-      }
 
       if (res.movements) {
         const enriched: EnrichedTrainMovement[] = (res.movements as TrainMovementItem[]).map((m) => ({
@@ -461,6 +448,13 @@ export default function CandidateWindowsView() {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
           <div>
             <div className="flex items-center gap-2 mb-1">
+              <span className="px-2.5 py-0.5 rounded text-[11px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                PHASE 4 ENGINE
+              </span>
+              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 flex items-center gap-1">
+                <Zap className="w-3 h-3 text-cyan-400" />
+                60 FPS GPU ACCELERATED
+              </span>
               <h2 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
                 Corridor Availability & Candidate Windows Engine
               </h2>
@@ -649,42 +643,6 @@ export default function CandidateWindowsView() {
         {/* --- DE-CONGESTED SWIMLANES VIEW (CANVAS ACCELERATED) --- */}
         {viewMode === 'SWIMLANES' ? (
           <div className="space-y-5 pt-2">
-            
-            {/* Swimlane 0.5: Planned Blocks (APPROVED OVERLAY) */}
-            {plannedBlocks.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-mono font-bold text-rose-400 px-1">
-                  <span className="flex items-center gap-1.5">
-                    <Zap className="w-4 h-4 text-rose-400" />
-                    APPROVED BLOCKS ({plannedBlocks.length} PLANNED POSSESSIONS)
-                  </span>
-                  <span className="text-[10px] text-rose-400/80">LOCKED MAINTENANCE BLOCKS</span>
-                </div>
-                <div className="relative h-12 bg-slate-950/90 rounded-xl border border-rose-500/20 p-1 flex items-center overflow-hidden">
-                  {plannedBlocks.map((b) => {
-                    const leftPct = getPositionPercent(b.start_time, slotStartHour, slotEndHour);
-                    const endPct = getPositionPercent(b.end_time, slotStartHour, slotEndHour);
-                    const widthPct = Math.max(1, endPct - leftPct);
-
-                    if (leftPct < 0 || leftPct > 100) return null;
-
-                    return (
-                      <div
-                        key={b.block_id}
-                        style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                        className="absolute top-1 bottom-1 bg-gradient-to-r from-rose-500/90 via-pink-500/90 to-rose-500/90 border border-rose-300 rounded-lg flex items-center justify-center text-[10px] font-mono font-black text-white shadow-md shadow-rose-500/40 cursor-pointer hover:brightness-125 z-10"
-                        title={`APPROVED BLOCK ${b.block_id}\nInterval: ${formatTime(b.start_time)} - ${formatTime(b.end_time)}\nTasks: ${b.task_ids?.length || 0}`}
-                      >
-                        <span className="truncate px-1.5">
-                          {b.block_id} ({formatTime(b.start_time)}–{formatTime(b.end_time)})
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
             {/* Swimlane 1: Candidate Possession Windows (EMERALD) */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs font-mono font-bold text-emerald-400 px-1">

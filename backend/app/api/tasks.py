@@ -5,11 +5,9 @@ Tasks API — retrieve, filter, and score maintenance tasks.
 from datetime import datetime
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from app.api.data import get_data_store
-from app.auth.jwt_handler import get_current_user
-from app.auth.models import User, UserRole
 from app.domain.priority import compute_priority, score_all_tasks
 from app.schemas.enums import BlockType, Department, Severity, SourceSystem
 from app.schemas.task import CreateTaskRequest, MaintenanceTask
@@ -24,7 +22,6 @@ def list_tasks(
     safety_critical: Optional[bool] = Query(None, description="Filter safety-critical only"),
     corridor_id: Optional[str] = Query(None, description="Filter by corridor"),
     scored: bool = Query(False, description="If true, return tasks sorted by priority score"),
-    current_user: User = Depends(get_current_user),
 ):
     """
     List maintenance tasks from the in-memory store.
@@ -61,7 +58,7 @@ def list_tasks(
 
 
 @router.get("/{task_id}", summary="Get a single task with priority breakdown")
-def get_task(task_id: str, current_user: User = Depends(get_current_user)):
+def get_task(task_id: str):
     """Get a single task by ID with full priority factor breakdown."""
     store = get_data_store()
     if not store:
@@ -85,7 +82,7 @@ def get_task(task_id: str, current_user: User = Depends(get_current_user)):
 
 
 @router.get("/summary/by-department", summary="Task count summary by department")
-def task_summary(current_user: User = Depends(get_current_user)):
+def task_summary():
     """Return task counts grouped by department and severity."""
     store = get_data_store()
     if not store:
@@ -101,32 +98,18 @@ def task_summary(current_user: User = Depends(get_current_user)):
         summary[dept.value] = {
             "total": len(dept_tasks),
             "safety_critical": len([t for t in dept_tasks if t.safety_critical]),
-            "critical_overdue": len([t for t in dept_tasks if getattr(t, 'overdue_days', 0) > 7 and getattr(t, 'severity', None) == Severity.HIGH]),
             "by_severity": severity_counts,
         }
     return summary
 
 
 @router.post("/", summary="Submit a new field defect / maintenance demand")
-def create_task(req: CreateTaskRequest, current_user: User = Depends(get_current_user)):
+def create_task(req: CreateTaskRequest):
     """
-    Field engineers submit defects for their own department.
-    ENGINEERING can only submit to TMS, S_AND_T to SMMS, TRACTION to TDMS.
-    ADMIN can submit to any department.
+    Allows a field engineer (e.g., SSE P.Way, SSE Signal, SSE OHE) to report
+    and register a new defect directly into TMS, SMMS, or TDMS.
+    The task is instantly prioritized and added to the planning backlog.
     """
-    # Role-based department check
-    dept_role_map = {
-        Department.ENGINEERING: UserRole.ENGINEERING,
-        Department.S_AND_T:     UserRole.S_AND_T,
-        Department.TRACTION:    UserRole.TRACTION,
-    }
-    required_role = dept_role_map.get(req.department)
-    if current_user.role != UserRole.ADMIN and current_user.role != required_role:
-        raise HTTPException(
-            status_code=403,
-            detail=f"Role '{current_user.role}' cannot submit tasks to {req.department.value}. "
-                   f"Required: {required_role.value} or ADMIN."
-        )
     store = get_data_store()
     if not store or "tasks" not in store:
         # Initialize store if not loaded
@@ -190,7 +173,6 @@ def create_task(req: CreateTaskRequest, current_user: User = Depends(get_current
         required_equipment_ids=[],
         dependency_ids=[],
         status="OPEN",
-        # Location
         zone=req.zone,
         division=req.division,
         section=req.section or req.corridor_id,
@@ -199,19 +181,6 @@ def create_task(req: CreateTaskRequest, current_user: User = Depends(get_current
         latitude=req.latitude,
         longitude=req.longitude,
         location_description=loc_desc,
-        from_station=req.from_station,
-        to_station=req.to_station,
-        # Requested block window
-        requested_date=req.requested_date,
-        block_start_time=req.block_start_time,
-        block_end_time=req.block_end_time,
-        # Risk assessment
-        risk_likelihood=req.risk_likelihood,
-        risk_severity_level=req.risk_severity_level,
-        risk_mitigation=req.risk_mitigation,
-        risk_owner=req.risk_owner,
-        # Alternatives
-        alternative_arrangements=req.alternative_arrangements,
     )
 
     # Compute immediate priority
@@ -222,15 +191,6 @@ def create_task(req: CreateTaskRequest, current_user: User = Depends(get_current
 
     # Prepend to data store
     store["tasks"].insert(0, new_task)
-
-    # Persist directly into database (maintenance_tasks table & departmental view)
-    from app.db.database import SessionLocal
-    from app.db.sync import save_task_to_db
-    db = SessionLocal()
-    try:
-        save_task_to_db(db, new_task)
-    finally:
-        db.close()
 
     return {
         "status": "created",

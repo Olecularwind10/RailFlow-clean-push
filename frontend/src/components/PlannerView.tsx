@@ -9,8 +9,8 @@ import {
 } from 'lucide-react';
 import {
   runSolver, compareWithBaseline, getCorridors,
-  assessBlockApproval, downloadApprovalDocument, downloadBlockApprovalDocument,
-  approveBlock, rejectBlock, recordApprovalDecision,
+  assessBlockApproval, downloadApprovalDocument,
+  approveBlock, rejectBlock,
   getAuditLogs, getAuditStats,
 } from '../api/client';
 import type { PlannedBlock, SolverResponse, ComparisonResponse } from '../types';
@@ -156,13 +156,13 @@ function GanttBar({ blocks }: { blocks: PlannedBlock[] }) {
 
 // ── Block card ─────────────────────────────────────────────────────────────
 
-const BlockCard = React.memo(function BlockCard({
+function BlockCard({
   block, onExplain, onApprove, onReject, approvalStatus,
 }: {
   block: PlannedBlock;
   onExplain: (b: PlannedBlock) => void;
-  onApprove?: (b: PlannedBlock, level: 'DEPT' | 'DRM') => void;
-  onReject?: (b: PlannedBlock, level: 'DEPT' | 'DRM') => void;
+  onApprove?: (b: PlannedBlock) => void;
+  onReject?: (b: PlannedBlock) => void;
   approvalStatus?: string;
 }) {
   const isCombined = block.block_type === 'COMBINED';
@@ -192,14 +192,9 @@ const BlockCard = React.memo(function BlockCard({
               </span>
             )}
             {/* Approval status badge */}
-            {approvalStatus === 'DEPT_APPROVED' && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-cyan-500/15 text-cyan-400 border border-cyan-500/40">
-                <ShieldCheck className="w-2.5 h-2.5" />DEPT APPROVED
-              </span>
-            )}
-            {approvalStatus === 'DRM_APPROVED' && (
+            {approvalStatus === 'APPROVED' && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/40">
-                <ShieldCheck className="w-2.5 h-2.5" />DRM APPROVED
+                <ShieldCheck className="w-2.5 h-2.5" />APPROVED
               </span>
             )}
             {approvalStatus === 'REJECTED' && (
@@ -277,33 +272,17 @@ const BlockCard = React.memo(function BlockCard({
         </div>
       )}
 
-      {/* Approve / Reject actions */}
+      {/* Approve / Reject actions — only for PROPOSED blocks */}
       {(!approvalStatus || approvalStatus === 'PROPOSED') && onApprove && onReject && (
         <div className="flex gap-2 mt-3 pt-3 border-t border-slate-800/60">
           <button
-            onClick={e => { e.stopPropagation(); onApprove(block, 'DEPT'); }}
-            className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[10px] font-bold bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 hover:border-cyan-400/60 transition-all cursor-pointer"
-          >
-            <ThumbsUp className="w-3 h-3" />Approve (Dept)
-          </button>
-          <button
-            onClick={e => { e.stopPropagation(); onReject(block, 'DEPT'); }}
-            className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[10px] font-bold bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 hover:border-red-400/60 transition-all cursor-pointer"
-          >
-            <ThumbsDown className="w-3 h-3" />Reject
-          </button>
-        </div>
-      )}
-      {approvalStatus === 'DEPT_APPROVED' && onApprove && onReject && (
-        <div className="flex gap-2 mt-3 pt-3 border-t border-slate-800/60">
-          <button
-            onClick={e => { e.stopPropagation(); onApprove(block, 'DRM'); }}
+            onClick={e => { e.stopPropagation(); onApprove(block); }}
             className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[10px] font-bold bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 hover:border-emerald-400/60 transition-all cursor-pointer"
           >
-            <ShieldCheck className="w-3 h-3" />Approve (DRM)
+            <ThumbsUp className="w-3 h-3" />Approve
           </button>
           <button
-            onClick={e => { e.stopPropagation(); onReject(block, 'DRM'); }}
+            onClick={e => { e.stopPropagation(); onReject(block); }}
             className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[10px] font-bold bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 hover:border-red-400/60 transition-all cursor-pointer"
           >
             <ThumbsDown className="w-3 h-3" />Reject
@@ -312,7 +291,7 @@ const BlockCard = React.memo(function BlockCard({
       )}
     </div>
   );
-});
+}
 
 // ── Explain Modal ──────────────────────────────────────────────────────────
 
@@ -546,7 +525,7 @@ export default function PlannerView() {
   const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
   // Approval
   const [approvalStatuses, setApprovalStatuses] = useState<Record<string, string>>({});
-  const [approvalModal, setApprovalModal] = useState<{ block: PlannedBlock; type: 'approve' | 'reject'; level: 'DEPT' | 'DRM' } | null>(null);
+  const [approvalModal, setApprovalModal] = useState<{ block: PlannedBlock; type: 'approve' | 'reject' } | null>(null);
   const [approvalInspector, setApprovalInspector] = useState('');
   const [approvalReason, setApprovalReason] = useState('');
   const [approvalLoading, setApprovalLoading] = useState(false);
@@ -554,8 +533,6 @@ export default function PlannerView() {
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [auditStats, setAuditStats] = useState<any>(null);
   const [auditLoading, setAuditLoading] = useState(false);
-  const [auditAction, setAuditAction] = useState('');
-  const [downloadingAuditDocument, setDownloadingAuditDocument] = useState<string | null>(null);
   // Monthly
   const [monthlyResult, setMonthlyResult] = useState<SolverResponse | null>(null);
   const [monthlyLoading, setMonthlyLoading] = useState(false);
@@ -595,14 +572,14 @@ export default function PlannerView() {
   };
 
   // ── Approval handlers ──────────────────────────────────────────────────
-  const handleApprove = (block: PlannedBlock, level: 'DEPT' | 'DRM') => {
-    setApprovalModal({ block, type: 'approve', level });
+  const handleApprove = (block: PlannedBlock) => {
+    setApprovalModal({ block, type: 'approve' });
     setApprovalInspector('');
     setApprovalReason('');
   };
 
-  const handleReject = (block: PlannedBlock, level: 'DEPT' | 'DRM') => {
-    setApprovalModal({ block, type: 'reject', level });
+  const handleReject = (block: PlannedBlock) => {
+    setApprovalModal({ block, type: 'reject' });
     setApprovalInspector('');
     setApprovalReason('');
   };
@@ -613,46 +590,7 @@ export default function PlannerView() {
     try {
       if (approvalModal.type === 'approve') {
         await approveBlock(approvalModal.block.block_id, approvalInspector, approvalReason);
-        const newStatus = approvalModal.level === 'DEPT' ? 'DEPT_APPROVED' : 'DRM_APPROVED';
-        setApprovalStatuses(prev => ({ ...prev, [approvalModal.block.block_id]: newStatus }));
-        
-        // BDMS Download loop: Generate assessment on the fly and trigger download
-        try {
-          const block = approvalModal.block;
-          const timeOnly = (value: string) => value.includes('T') ? value.split('T')[1].slice(0, 5) : value.slice(0, 5);
-          const ex = block.explanation ?? {};
-          const departments = block.department_set ?? ex.departments ?? [];
-          const assessment = await assessBlockApproval({
-            block_id: block.block_id,
-            block_date: ex.date ?? block.date,
-            start_time: timeOnly(block.start_time),
-            end_time: timeOnly(block.end_time),
-            corridor_id: block.corridor_id,
-            track_ids: ex.lines ? ex.lines.split(',').map((line: string) => line.trim()).filter(Boolean) : ['Data unavailable - manual verification required'],
-            work_type: block.block_type,
-            block_type: block.block_type,
-            departments,
-            work_purpose: 'Resolved from stored source task records',
-            detailed_work_description: 'Resolved from stored source task records',
-            protection_requirements: block.isolation_requirements.join(', ') || 'Data unavailable - manual verification required',
-            personnel_equipment_departments: 'Resolved from stored source task records',
-            prepared_by: 'AI Block Optimizer',
-            source_task_ids: block.task_ids,
-          });
-          // The planned-block approval has just been recorded above. Mirror that
-          // human decision onto the formal assessment before exporting it; a
-          // standalone assessment intentionally starts as DRAFT.
-          const conditions = approvalReason.trim();
-          await recordApprovalDecision(assessment.assessment_id, {
-            decision: conditions ? 'APPROVED_WITH_CONDITIONS' : 'APPROVED',
-            inspector: approvalInspector.trim(),
-            reason_or_conditions: conditions || 'Approved through the planner workflow.',
-          });
-          await downloadApprovalDocument(assessment.assessment_id, `${block.block_id}_approval.docx`);
-        } catch (docErr) {
-          console.error('Failed to auto-generate BDMS document after approval:', docErr);
-        }
-
+        setApprovalStatuses(prev => ({ ...prev, [approvalModal.block.block_id]: 'APPROVED' }));
       } else {
         if (!approvalReason.trim()) return;
         await rejectBlock(approvalModal.block.block_id, approvalInspector, approvalReason);
@@ -670,29 +608,13 @@ export default function PlannerView() {
   const loadAudit = useCallback(async () => {
     setAuditLoading(true);
     try {
-      const [logs, stats] = await Promise.all([getAuditLogs({ limit: 500, action: auditAction || undefined }), getAuditStats()]);
+      const [logs, stats] = await Promise.all([getAuditLogs({ limit: 50 }), getAuditStats()]);
       setAuditLogs(logs.logs || []);
       setAuditStats(stats);
     } catch { /* ignore */ } finally {
       setAuditLoading(false);
     }
-  }, [auditAction]);
-
-  useEffect(() => {
-    if (activeView === 'audit') loadAudit();
-  }, [activeView, loadAudit]);
-
-  const downloadAuditDocument = async (blockId: string) => {
-    if (downloadingAuditDocument) return;
-    setDownloadingAuditDocument(blockId);
-    try {
-      await downloadBlockApprovalDocument(blockId);
-    } catch (error) {
-      console.error('Approval document download failed:', error);
-    } finally {
-      setDownloadingAuditDocument(null);
-    }
-  };
+  }, []);
 
   // ── Monthly planning ─────────────────────────────────────────────────
   const handleRunMonthly = async () => {
@@ -809,34 +731,14 @@ export default function PlannerView() {
             {comparing ? 'Benchmarking…' : 'Baseline Benchmark'}
           </button>
 
-          {/* Monthly Planner */}
-          <button
-            onClick={() => setActiveView('monthly')}
-            disabled={loading || comparing}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 ${activeView === 'monthly' ? 'bg-purple-500/20 text-purple-300 border border-purple-500/50' : 'bg-slate-900 hover:bg-slate-800 text-purple-400 border border-purple-500/30'}`}
-          >
-            <CalendarDays className="w-3.5 h-3.5" />
-            30-Day Plan
-          </button>
-
-          {/* Export PDF */}
-          <button
-            onClick={() => window.print()}
-            disabled={loading || !planResult}
-            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 hover:border-slate-500 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export PDF
-          </button>
-
           {/* Run Solver */}
           <button
-            onClick={activeView === 'monthly' ? handleRunMonthly : handleRunSolver}
-            disabled={loading || monthlyLoading || comparing}
+            onClick={handleRunSolver}
+            disabled={loading || comparing}
             className="px-4 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 hover:from-cyan-400 hover:to-blue-500 text-white flex items-center gap-2 shadow-lg shadow-cyan-500/20 transition-all cursor-pointer disabled:opacity-50"
           >
-            <Play className={`w-3.5 h-3.5 fill-current ${loading || monthlyLoading ? 'animate-spin' : ''}`} />
-            {loading || monthlyLoading ? 'Solving…' : 'Re-Optimize'}
+            <Play className={`w-3.5 h-3.5 fill-current ${loading ? 'animate-spin' : ''}`} />
+            {loading ? 'Solving…' : 'Re-Optimize'}
           </button>
         </div>
       </div>
@@ -880,6 +782,7 @@ export default function PlannerView() {
             key={v.id}
             onClick={() => {
               setActiveView(v.id as any);
+              if (v.id === 'audit') loadAudit();
             }}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
               activeView === v.id
@@ -1212,18 +1115,10 @@ export default function PlannerView() {
                 <ClipboardList className="w-4 h-4 text-cyan-400" />
                 <span className="text-xs font-bold text-white">Audit Trail</span>
               </div>
-              <div className="flex items-center gap-3">
-                <select value={auditAction} onChange={e => setAuditAction(e.target.value)} className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[10px] text-slate-300 outline-none">
-                  <option value="">All events</option>
-                  <option value="APPROVE">Approvals</option>
-                  <option value="REJECT">Rejections</option>
-                  <option value="ASSESS">Assessments</option>
-                </select>
-                <button onClick={loadAudit} disabled={auditLoading}
-                  className="text-[10px] font-mono text-slate-400 hover:text-cyan-400 transition-colors cursor-pointer disabled:opacity-40 flex items-center gap-1">
-                  <Activity className={`w-3 h-3 ${auditLoading ? 'animate-spin' : ''}`} />Refresh
-                </button>
-              </div>
+              <button onClick={loadAudit} disabled={auditLoading}
+                className="text-[10px] font-mono text-slate-400 hover:text-cyan-400 transition-colors cursor-pointer disabled:opacity-40 flex items-center gap-1">
+                <Activity className={`w-3 h-3 ${auditLoading ? 'animate-spin' : ''}`} />Refresh
+              </button>
             </div>
 
             {auditLoading ? (
@@ -1237,7 +1132,7 @@ export default function PlannerView() {
                 <table className="w-full text-[11px]">
                   <thead>
                     <tr className="border-b border-slate-800">
-                      {['Timestamp', 'Action', 'Block ID', 'Actor', 'Reason', 'Document'].map(h => (
+                      {['Timestamp', 'Action', 'Block ID', 'Actor', 'Reason'].map(h => (
                         <th key={h} className="px-4 py-2.5 text-left text-[9px] font-mono uppercase tracking-wider text-slate-500">{h}</th>
                       ))}
                     </tr>
@@ -1252,8 +1147,6 @@ export default function PlannerView() {
                           <span className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold border ${
                             log.action === 'APPROVE' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' :
                             log.action === 'REJECT'  ? 'bg-red-500/10 text-red-400 border-red-500/30' :
-                            log.action === 'DEPT_APPROVE' ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/30' :
-                            log.action === 'DRM_APPROVE' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' :
                             log.action === 'LOCK'    ? 'bg-slate-700/80 text-slate-300 border-slate-600' :
                             'bg-cyan-500/10 text-cyan-400 border-cyan-500/30'
                           }`}>
@@ -1263,10 +1156,6 @@ export default function PlannerView() {
                         <td className="px-4 py-2.5 font-mono text-white">{log.entity_id}</td>
                         <td className="px-4 py-2.5 text-slate-300">{log.actor}</td>
                         <td className="px-4 py-2.5 text-slate-400 max-w-xs truncate">{log.reason || '—'}</td>
-                        <td className="px-4 py-2.5">
-                          {log.action === 'APPROVE' ? <button onClick={() => downloadAuditDocument(log.entity_id)} disabled={downloadingAuditDocument !== null}
-                            className="text-[10px] font-mono text-cyan-300 hover:text-cyan-100 underline cursor-pointer disabled:opacity-50 disabled:cursor-wait">{downloadingAuditDocument === log.entity_id ? 'Preparing…' : 'Download DOCX'}</button> : <span className="text-slate-600">—</span>}
-                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -1290,9 +1179,7 @@ export default function PlannerView() {
               }
               <div>
                 <h3 className="text-sm font-bold text-white">
-                  {approvalModal.type === 'approve' 
-                    ? `Approve Block (${approvalModal.level === 'DEPT' ? 'Department Head' : 'DRM'})` 
-                    : `Reject Block (${approvalModal.level === 'DEPT' ? 'Department Head' : 'DRM'})`}
+                  {approvalModal.type === 'approve' ? 'Approve Block' : 'Reject Block'}
                 </h3>
                 <div className="text-[10px] font-mono text-slate-500">{approvalModal.block.block_id}</div>
               </div>

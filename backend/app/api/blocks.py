@@ -2,32 +2,34 @@
 Planned Blocks API — stores, approves, rejects and locks planned blocks
 produced by the CP-SAT solver.
 
-All state updates (status, locks, approvals, rejections, audits) are persisted
-to the PostgreSQL/SQLite database so approved/locked blocks survive server restarts.
+This is the bridge between the optimizer output (ephemeral) and the
+human approval workflow (persistent). Once a block is approved here:
+  • Its status flips to APPROVED
+  • It is stored in the data_store["planned_blocks"] registry
+  • The solver will treat it as locked in future re-planning cycles
+  • An audit entry is written automatically
+
+Endpoints
+---------
+POST   /api/blocks/                         — store solver output blocks
+GET    /api/blocks/                         — list stored blocks (filterable)
+GET    /api/blocks/{block_id}               — single block detail
+POST   /api/blocks/{block_id}/approve       — approve + lock
+POST   /api/blocks/{block_id}/reject        — reject with reason
+POST   /api/blocks/{block_id}/lock          — manually lock an approved block
+POST   /api/blocks/{block_id}/unlock        — unlock for re-planning
+DELETE /api/blocks/{block_id}               — remove a proposed/rejected block
 """
 
 from datetime import datetime, timezone
 from typing import List, Optional
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.data import get_data_store
-from app.auth.jwt_handler import get_current_user
-from app.auth.models import User, UserRole
-from app.db.database import SessionLocal
-from app.db.sync import (
-    save_planned_block_to_db,
-    save_audit_log_to_db,
-    save_task_to_db,
-    delete_planned_block_from_db,
-    save_assessment_to_db,
-)
 from app.schemas.enums import PlannedBlockStatus
-from app.schemas.approval import BlockApprovalRequest
-from app.services.block_approval import assess_block_request, generate_approval_document
 
 router = APIRouter()
 
@@ -64,8 +66,8 @@ def _now_iso() -> str:
 
 def _audit(store: dict, action: str, entity_id: str, actor: str,
            before: Optional[dict], after: Optional[dict], reason: str = "") -> None:
-    """Append an audit record to the store and DB."""
-    audit_entry = {
+    """Append an audit record to the store."""
+    store.setdefault("block_approval_audits", []).append({
         "audit_id":   f"AUD-{uuid.uuid4().hex[:10].upper()}",
         "timestamp":  _now_iso(),
         "entity_type": "PlannedBlock",
@@ -75,140 +77,57 @@ def _audit(store: dict, action: str, entity_id: str, actor: str,
         "reason":     reason,
         "before":     before,
         "after":      after,
-    }
-    store.setdefault("block_approval_audits", []).append(audit_entry)
-
-    db = SessionLocal()
-    try:
-        save_audit_log_to_db(db, audit_entry)
-    finally:
-        db.close()
+    })
 
 
 def _get_block(store: dict, block_id: str) -> dict:
-    """Get block from in-memory store, falling back to DB if not found in memory."""
     blocks = store.get("planned_blocks", {})
     block = blocks.get(block_id)
-    if not block:
-        # Try loading from DB — happens after a server restart before
-        # the in-memory store has been fully hydrated
-        db = SessionLocal()
-        try:
-            from app.db.models import PlannedBlockModel
-            from datetime import date, datetime
-            rec = db.query(PlannedBlockModel).filter_by(block_id=block_id).first()
-            if rec:
-                block = {
-                    "block_id": rec.block_id,
-                    "plan_id": rec.plan_id,
-                    "corridor_id": rec.corridor_id,
-                    "date": rec.date.isoformat() if isinstance(rec.date, (date, datetime)) else str(rec.date),
-                    "start_time": rec.start_time.isoformat() if isinstance(rec.start_time, datetime) else str(rec.start_time),
-                    "end_time": rec.end_time.isoformat() if isinstance(rec.end_time, datetime) else str(rec.end_time),
-                    "block_type": rec.block_type,
-                    "task_ids": rec.task_ids or [],
-                    "department_set": rec.department_set or [],
-                    "crew_ids": rec.crew_ids or [],
-                    "equipment_ids": rec.equipment_ids or [],
-                    "isolation_requirements": rec.isolation_requirements or [],
-                    "status": rec.status,
-                    "objective_score": rec.objective_score,
-                    "operational_cost": rec.operational_cost,
-                    "utilization": rec.utilization,
-                    "locked": rec.locked,
-                    "explanation": rec.explanation or {},
-                    "approval": rec.approval,
-                    "rejection": rec.rejection,
-                    "stored_at": rec.stored_at.isoformat() if isinstance(rec.stored_at, datetime) else str(rec.stored_at),
-                }
-                # Cache it in memory so subsequent calls are fast
-                store.setdefault("planned_blocks", {})[block_id] = block
-        finally:
-            db.close()
-
     if not block:
         raise HTTPException(status_code=404, detail=f"Block {block_id} not found")
     return block
 
 
-def _approval_request_from_block(block: dict) -> BlockApprovalRequest:
-    """Build a formal assessment request from a persisted planned block."""
-    def time_only(value) -> str:
-        if isinstance(value, datetime):
-            return value.strftime("%H:%M:%S")
-        text = str(value)
-        return text.split("T", 1)[-1] if "T" in text else text.split(" ", 1)[-1]
-
-    explanation = block.get("explanation") or {}
-    line_value = explanation.get("lines")
-    track_ids = (
-        [line.strip() for line in line_value.split(",") if line.strip()]
-        if isinstance(line_value, str) else []
-    )
-    departments = block.get("department_set") or explanation.get("departments") or []
-    return BlockApprovalRequest(
-        block_id=block["block_id"],
-        block_date=explanation.get("date") or block["date"],
-        start_time=time_only(block["start_time"]),
-        end_time=time_only(block["end_time"]),
-        corridor_id=block["corridor_id"],
-        track_ids=track_ids or ["Data unavailable - manual verification required"],
-        work_type=block["block_type"],
-        block_type=block["block_type"],
-        departments=departments or ["Data unavailable - manual verification required"],
-        work_purpose="Resolved from stored source task records",
-        detailed_work_description="Resolved from stored source task records",
-        protection_requirements=", ".join(block.get("isolation_requirements") or []) or "Data unavailable - manual verification required",
-        personnel_equipment_departments="Resolved from stored source task records",
-        prepared_by="AI Block Optimizer",
-        source_task_ids=block.get("task_ids") or [],
-    )
-
-
 # ── Endpoints ──────────────────────────────────────────────────────────────
 
 @router.post("/", summary="Store planned blocks from solver output")
-def store_blocks(request: StoreBlocksRequest,
-                 current_user: User = Depends(get_current_user)):
-    """Persist solver output blocks into the registry. Requires authentication."""
+def store_blocks(request: StoreBlocksRequest):
+    """
+    Persist solver output blocks into the in-memory registry.
+    Called automatically by the solver endpoint — also usable directly.
+    """
     store = get_data_store()
     registry = store.setdefault("planned_blocks", {})
 
     stored = []
-    db = SessionLocal()
-    try:
-        for b in request.blocks:
-            block_id = b.get("block_id", f"BLK-{uuid.uuid4().hex[:8].upper()}")
-            # Preserve existing approval status if block already registered
-            existing = registry.get(block_id, {})
-            entry = {
-                **b,
-                "block_id": block_id,
-                "status": existing.get("status", "PROPOSED"),
-                "locked": existing.get("locked", False),
-                "approval": existing.get("approval", None),
-                "rejection": existing.get("rejection", None),
-                "stored_at": existing.get("stored_at", _now_iso()),
-            }
-            registry[block_id] = entry
-            save_planned_block_to_db(db, entry)
-            stored.append(block_id)
+    for b in request.blocks:
+        block_id = b.get("block_id", f"BLK-{uuid.uuid4().hex[:8].upper()}")
+        # Preserve existing approval status if block already registered
+        existing = registry.get(block_id, {})
+        entry = {
+            **b,
+            "block_id": block_id,
+            "status": existing.get("status", "PROPOSED"),
+            "locked": existing.get("locked", False),
+            "approval": existing.get("approval", None),
+            "rejection": existing.get("rejection", None),
+            "stored_at": existing.get("stored_at", _now_iso()),
+        }
+        registry[block_id] = entry
+        stored.append(block_id)
 
-            if not existing:
-                _audit(store, "STORE", block_id, request.actor, None,
-                       {"status": "PROPOSED"}, "Block stored from solver output")
-    finally:
-        db.close()
+        if not existing:
+            _audit(store, "STORE", block_id, request.actor, None,
+                   {"status": "PROPOSED"}, "Block stored from solver output")
 
     return {"stored": len(stored), "block_ids": stored}
 
 
 @router.get("/", summary="List all planned blocks")
 def list_blocks(
-    status: Optional[str] = Query(None),
+    status: Optional[str] = Query(None, description="Filter by status: PROPOSED, APPROVED, REJECTED"),
     corridor_id: Optional[str] = Query(None),
     locked: Optional[bool] = Query(None),
-    current_user: User = Depends(get_current_user),
 ):
     """Return all stored planned blocks with optional filters."""
     store = get_data_store()
@@ -221,7 +140,7 @@ def list_blocks(
     if locked is not None:
         blocks = [b for b in blocks if b.get("locked", False) == locked]
 
-    blocks.sort(key=lambda b: str(b.get("date", "")), reverse=True)
+    blocks.sort(key=lambda b: b.get("date", ""), reverse=True)
     return {
         "count": len(blocks),
         "blocks": blocks,
@@ -236,61 +155,22 @@ def list_blocks(
 
 
 @router.get("/{block_id}", summary="Get a single planned block")
-def get_block(block_id: str, current_user: User = Depends(get_current_user)):
+def get_block(block_id: str):
     store = get_data_store()
     return _get_block(store, block_id)
 
 
-@router.post("/{block_id}/approval-document", summary="Generate the formal document for an approved block")
-def approval_document(block_id: str, current_user: User = Depends(get_current_user)):
-    """Create a traceable DOCX from the stored approval, not browser-provided data."""
-    store = get_data_store()
-    block = _get_block(store, block_id)
-    approval = block.get("approval") or {}
-    if block.get("status") != "APPROVED" or not block.get("locked") or not approval:
-        raise HTTPException(status_code=409, detail="Only approved and locked blocks have an approval document.")
-
-    try:
-        assessment = assess_block_request(_approval_request_from_block(block))
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    conditions = approval.get("conditions", "").strip()
-    assessment.status = "APPROVED_WITH_CONDITIONS" if conditions else "APPROVED"
-    assessment.decision = {
-        "decision": assessment.status,
-        "inspector": approval.get("inspector", "Approving authority"),
-        "reason_or_conditions": conditions or "Approved through the planner workflow.",
-        "timestamp": approval.get("approved_at", _now_iso()),
-    }
-    store.setdefault("block_approval_assessments", {})[assessment.assessment_id] = assessment
-
-    db = SessionLocal()
-    try:
-        save_assessment_to_db(db, assessment)
-    finally:
-        db.close()
-
-    content = generate_approval_document(assessment)
-    return StreamingResponse(
-        iter([content]),
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        headers={"Content-Disposition": f'attachment; filename="{block_id}_approval.docx"'},
-    )
-
-
 @router.post("/{block_id}/approve", summary="Approve and lock a planned block")
-def approve_block(block_id: str, request: ApproveRequest,
-                  current_user: User = Depends(get_current_user)):
+def approve_block(block_id: str, request: ApproveRequest):
     """
-    Mark a block as APPROVED. Only ADMIN and COA_TRAFFIC roles can approve.
+    Mark a planned block as APPROVED and lock it.
+
+    Impact:
+    - Status changes PROPOSED → APPROVED
+    - locked = True (solver will not reschedule this block)
+    - Audit entry written with approver name and timestamp
+    - If block has source tasks, their status is updated to PLANNED
     """
-    if current_user.role not in (UserRole.ADMIN, UserRole.COA_TRAFFIC):
-        raise HTTPException(
-            status_code=403,
-            detail=f"Role '{current_user.role}' is not authorised to approve blocks. "
-                   "Required: COA_TRAFFIC or ADMIN."
-        )
     store = get_data_store()
     block = _get_block(store, block_id)
 
@@ -312,26 +192,15 @@ def approve_block(block_id: str, request: ApproveRequest,
     block["rejection"] = None  # Clear any previous rejection
     store["planned_blocks"][block_id] = block
 
-    # Update DB
-    db = SessionLocal()
-    try:
-        save_planned_block_to_db(db, block)
-    finally:
-        db.close()
-
-    # Update source task statuses to PLANNED and persist to DB
+    # Update source task statuses to PLANNED
     task_ids = block.get("task_ids", [])
     if task_ids:
         tasks = store.get("tasks", [])
-        db_task = SessionLocal()
-        try:
-            for i, t in enumerate(tasks):
-                if t.task_id in task_ids and t.status.value == "OPEN":
-                    updated = t.model_copy(update={"status": "PLANNED"})
-                    store["tasks"][i] = updated
-                    save_task_to_db(db_task, updated)
-        finally:
-            db_task.close()
+        updated = 0
+        for i, t in enumerate(tasks):
+            if t.task_id in task_ids and t.status.value == "OPEN":
+                store["tasks"][i] = t.model_copy(update={"status": "PLANNED"})
+                updated += 1
 
     after = {
         "status": "APPROVED",
@@ -353,17 +222,16 @@ def approve_block(block_id: str, request: ApproveRequest,
 
 
 @router.post("/{block_id}/reject", summary="Reject a planned block")
-def reject_block(block_id: str, request: RejectRequest,
-                 current_user: User = Depends(get_current_user)):
+def reject_block(block_id: str, request: RejectRequest):
     """
-    Reject a planned block. Only ADMIN and COA_TRAFFIC roles can reject.
+    Reject a planned block.
+
+    Impact:
+    - Status changes to REJECTED
+    - locked = False (block freed for re-planning)
+    - Source tasks return to OPEN so solver can reschedule them
+    - Audit entry written with reason
     """
-    if current_user.role not in (UserRole.ADMIN, UserRole.COA_TRAFFIC):
-        raise HTTPException(
-            status_code=403,
-            detail=f"Role '{current_user.role}' is not authorised to reject blocks. "
-                   "Required: COA_TRAFFIC or ADMIN."
-        )
     store = get_data_store()
     block = _get_block(store, block_id)
 
@@ -385,25 +253,13 @@ def reject_block(block_id: str, request: RejectRequest,
     block["approval"] = None
     store["planned_blocks"][block_id] = block
 
-    db = SessionLocal()
-    try:
-        save_planned_block_to_db(db, block)
-    finally:
-        db.close()
-
     # Return source tasks to OPEN so solver can reschedule in next cycle
     task_ids = block.get("task_ids", [])
     if task_ids:
         tasks = store.get("tasks", [])
-        db_task = SessionLocal()
-        try:
-            for i, t in enumerate(tasks):
-                if t.task_id in task_ids and t.status.value == "PLANNED":
-                    updated = t.model_copy(update={"status": "OPEN"})
-                    store["tasks"][i] = updated
-                    save_task_to_db(db_task, updated)
-        finally:
-            db_task.close()
+        for i, t in enumerate(tasks):
+            if t.task_id in task_ids and t.status.value == "PLANNED":
+                store["tasks"][i] = t.model_copy(update={"status": "OPEN"})
 
     after = {"status": "REJECTED", "reason": request.reason}
     _audit(store, "REJECT", block_id, request.inspector, before, after, request.reason)
@@ -420,11 +276,8 @@ def reject_block(block_id: str, request: RejectRequest,
 
 
 @router.post("/{block_id}/lock", summary="Manually lock an approved block")
-def lock_block(block_id: str, actor: str = Query(..., min_length=2),
-               current_user: User = Depends(get_current_user)):
-    """Lock an approved block. Only ADMIN."""
-    if current_user.role != UserRole.ADMIN:
-        raise HTTPException(status_code=403, detail="Only ADMIN can manually lock blocks.")
+def lock_block(block_id: str, actor: str = Query(..., min_length=2)):
+    """Lock an approved block to prevent re-planning."""
     store = get_data_store()
     block = _get_block(store, block_id)
 
@@ -437,38 +290,24 @@ def lock_block(block_id: str, actor: str = Query(..., min_length=2),
     before = {"locked": block.get("locked")}
     block["locked"] = True
     store["planned_blocks"][block_id] = block
-
-    db = SessionLocal()
-    try:
-        save_planned_block_to_db(db, block)
-    finally:
-        db.close()
-
     _audit(store, "LOCK", block_id, actor, before, {"locked": True}, "Manually locked")
 
     return {"block_id": block_id, "locked": True, "actor": actor}
 
 
 @router.post("/{block_id}/unlock", summary="Unlock a block for re-planning")
-def unlock_block(block_id: str, request: UnlockRequest,
-                 current_user: User = Depends(get_current_user)):
-    """Unlock a block. Only ADMIN."""
-    if current_user.role != UserRole.ADMIN:
-        raise HTTPException(status_code=403, detail="Only ADMIN can unlock blocks.")
+def unlock_block(block_id: str, request: UnlockRequest):
+    """
+    Unlock a block so the solver can reschedule it.
+    Requires an explicit reason — this is a safety-sensitive action.
+    """
     store = get_data_store()
     block = _get_block(store, block_id)
 
     before = {"locked": block.get("locked"), "status": block.get("status")}
     block["locked"] = False
-    block["status"] = "PROPOSED"
+    block["status"] = "PROPOSED"  # Reset to proposed for re-evaluation
     store["planned_blocks"][block_id] = block
-
-    db = SessionLocal()
-    try:
-        save_planned_block_to_db(db, block)
-    finally:
-        db.close()
-
     _audit(store, "UNLOCK", block_id, request.actor, before,
            {"locked": False, "status": "PROPOSED"}, request.reason)
 
@@ -481,11 +320,11 @@ def unlock_block(block_id: str, request: UnlockRequest,
 
 
 @router.delete("/{block_id}", summary="Delete a proposed or rejected block")
-def delete_block(block_id: str, actor: str = Query(..., min_length=2),
-                 current_user: User = Depends(get_current_user)):
-    """Remove a block. Only ADMIN."""
-    if current_user.role != UserRole.ADMIN:
-        raise HTTPException(status_code=403, detail="Only ADMIN can delete blocks.")
+def delete_block(block_id: str, actor: str = Query(..., min_length=2)):
+    """
+    Remove a block from the registry.
+    Only allowed for PROPOSED or REJECTED blocks — approved/active blocks cannot be deleted.
+    """
     store = get_data_store()
     block = _get_block(store, block_id)
 
@@ -496,13 +335,6 @@ def delete_block(block_id: str, actor: str = Query(..., min_length=2),
         )
 
     del store["planned_blocks"][block_id]
-
-    db = SessionLocal()
-    try:
-        delete_planned_block_from_db(db, block_id)
-    finally:
-        db.close()
-
     _audit(store, "DELETE", block_id, actor,
            {"status": block.get("status")}, None, "Block deleted from registry")
 
